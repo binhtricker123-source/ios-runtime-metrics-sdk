@@ -52,6 +52,14 @@ jobs:
           if [ "$WORK_ROOT" != "." ] && [ -f "MyGameCheat.mm" ]; then
             cp -f "MyGameCheat.mm" "$WORK_ROOT/dylib/src/MyGameCheat.mm"
           fi
+          python3 -c '
+          from pathlib import Path
+          p = Path("'"$WORK_ROOT"'/dylib/include/ObfStr.h")
+          s = p.read_text(encoding="utf-8")
+          if "#import <Foundation/Foundation.h>" not in s:
+              s = s.replace("#ifdef __OBJC__\n", "#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n", 1)
+              p.write_text(s, encoding="utf-8")
+          '
           echo "WORK_ROOT=$WORK_ROOT" >> "$GITHUB_ENV"
 
       - name: Auto-build Dobby static library (iOS arm64)
@@ -65,7 +73,7 @@ jobs:
             echo "Dang tai va bien dich Dobby cho iOS arm64..."
             rm -rf dobby_src dobby_build
             git clone --depth 1 https://github.com/jmpews/Dobby.git dobby_src
-                        cmake -S dobby_src -B dobby_build \
+            cmake -S dobby_src -B dobby_build \
               -DCMAKE_SYSTEM_NAME=iOS \
               -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
               -DCMAKE_OSX_SYSROOT=iphoneos \
