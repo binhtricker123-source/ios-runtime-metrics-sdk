@@ -65,8 +65,10 @@ jobs:
             echo "Dang tai va bien dich Dobby cho iOS arm64..."
             rm -rf dobby_src dobby_build
             git clone --depth 1 https://github.com/jmpews/Dobby.git dobby_src
-            cmake -S dobby_src -B dobby_build \
+                        cmake -S dobby_src -B dobby_build \
               -DCMAKE_SYSTEM_NAME=iOS \
+              -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+              -DCMAKE_OSX_SYSROOT=iphoneos \
               -DCMAKE_OSX_ARCHITECTURES=arm64 \
               -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
               -DDOBBY_BUILD_EXAMPLE=OFF \
