@@ -57,7 +57,7 @@ jobs:
           p = Path("'"$WORK_ROOT"'/dylib/include/ObfStr.h")
           s = p.read_text(encoding="utf-8")
           if "#import <Foundation/Foundation.h>" not in s:
-              s = s.replace("#ifdef __OBJC__\n", "#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n", 1)
+              s = s.replace("#pragma once\n", "#pragma once\n#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n#endif\n", 1)
               p.write_text(s, encoding="utf-8")
           '
           echo "WORK_ROOT=$WORK_ROOT" >> "$GITHUB_ENV"
