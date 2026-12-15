@@ -1,0 +1,132 @@
+name: Build KeyAuth v5.3 Anti-AI + Auto Dobby
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      locked_bundle_ids:
+        description: 'Khóa cứng BundleID trong Dylib (để trống = quản lý trên Web Admin)'
+        required: false
+        default: ''
+        type: string
+      release_mode:
+        description: 'Chế độ build (hardened = ẩn tối đa chống AI, debug = bật NSLog)'
+        required: false
+        default: 'hardened'
+        type: choice
+        options:
+          - hardened
+          - debug
+      cloud_only:
+        description: 'Chỉ đọc Offset từ Cloud OffsetVault (1 = Bật chống crack tối đa)'
+        required: false
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '0'
+
+jobs:
+  build-ios-arm64:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare source tree
+        run: |
+          if [ -f "dylib/Makefile" ]; then
+            WORK_ROOT="."
+          else
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "Khong tim thay file .zip trong repo!"
+              exit 1
+            fi
+            echo "Dang giai nen: $ZIP_FILE"
+            rm -rf work
+            unzip -o "$ZIP_FILE" -d work
+            WORK_ROOT="work"
+          fi
+          if [ "$WORK_ROOT" != "." ] && [ -f "MyGameCheat.mm" ]; then
+            cp -f "MyGameCheat.mm" "$WORK_ROOT/dylib/src/MyGameCheat.mm"
+          fi
+          echo "WORK_ROOT=$WORK_ROOT" >> "$GITHUB_ENV"
+
+      - name: Auto-build Dobby static library (iOS arm64)
+        run: |
+          mkdir -p "$WORK_ROOT/dylib/third_party/dobby/include" "$WORK_ROOT/dylib/third_party/dobby/lib"
+          if [ -f "dobby.h" ] && [ -f "libdobby.a" ]; then
+            echo "Dung dobby.h + libdobby.a co san o thu muc goc"
+            cp -f "dobby.h" "$WORK_ROOT/dylib/third_party/dobby/include/dobby.h"
+            cp -f "libdobby.a" "$WORK_ROOT/dylib/third_party/dobby/lib/libdobby.a"
+          else
+            echo "Dang tai va bien dich Dobby cho iOS arm64..."
+            rm -rf dobby_src dobby_build
+            git clone --depth 1 https://github.com/jmpews/Dobby.git dobby_src
+            cmake -S dobby_src -B dobby_build \
+              -DCMAKE_SYSTEM_NAME=iOS \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+              -DDOBBY_BUILD_EXAMPLE=OFF \
+              -DDOBBY_BUILD_TEST=OFF \
+              -DDOBBY_GENERATE_SHARED=OFF \
+              -DDOBBY_DEBUG=OFF
+            cmake --build dobby_build --target dobby_static -j$(sysctl -n hw.ncpu)
+            LIB_PATH=$(find dobby_build -name "libdobby.a" | head -n 1)
+            if [ -z "$LIB_PATH" ]; then
+              echo "Khong tim thay libdobby.a sau khi build!"
+              exit 1
+            fi
+            cp -f "dobby_src/include/dobby.h" "$WORK_ROOT/dylib/third_party/dobby/include/dobby.h"
+            cp -f "$LIB_PATH" "$WORK_ROOT/dylib/third_party/dobby/lib/libdobby.a"
+            lipo -info "$WORK_ROOT/dylib/third_party/dobby/lib/libdobby.a"
+          fi
+
+      - name: Generate polymorphic Anti-AI seed & randomize ObjC metadata
+        run: |
+          SEED=$(python3 -c 'import secrets; print(f"0x{secrets.randbits(32):08X}u")')
+          echo "BUILD_SEED=$SEED" >> "$GITHUB_ENV"
+          python3 "$WORK_ROOT/tools/gen_objc_mangle.py" "$WORK_ROOT/dylib/include/ObjcMangle.h"
+
+      - name: Build libKeyAuth.dylib (arm64 Hardened v5.3 Anti-AI)
+        env:
+          LOCKED_BUNDLE_IDS: ${{ inputs.locked_bundle_ids || '' }}
+          RELEASE_MODE: ${{ inputs.release_mode || 'hardened' }}
+          CLOUD_ONLY: ${{ inputs.cloud_only || '1' }}
+        run: |
+          make -C "$WORK_ROOT/dylib" clean
+          make -C "$WORK_ROOT/dylib" LOCKED_BUNDLE_IDS="$LOCKED_BUNDLE_IDS" RELEASE_MODE="$RELEASE_MODE" CLOUD_ONLY="$CLOUD_ONLY" BUILD_SEED="$BUILD_SEED"
+          file "$WORK_ROOT/dylib/build/libKeyAuth.dylib"
+
+      - name: Anti-AI Binary Leak Audit & Extract Composite __TEXT SHA-256
+        run: |
+          BIN="$WORK_ROOT/dylib/build/libKeyAuth.dylib"
+          HASH=$(python3 "$WORK_ROOT/tools/extract_macho_text_hash.py" "$BIN" --verbose)
+          echo "TEXT_SHA256=$HASH"
+
+          LEAK_PATTERN='AGVAuthOverlayView|AGVSessionPinDelegate|MBControlPanelController|AGVGameMenuController|KeyAuthClient|OffsetVault|SecurityGuard|onActivate|showPanel|showMenu|enterStealthMode|teardownCompletely|binhle7979|E_BINARY_TAMPERED|E_SIG_INVALID|PRISM_SINGLETON|__AGV_PROOF__'
+          STR_LEAKS=$(strings "$BIN" | grep -E "$LEAK_PATTERN" || true)
+          NM_LEAKS=$(nm -gU "$BIN" 2>/dev/null | grep -E 'AGV_|KeyAuth|OffsetVault|SecurityGuard' || true)
+
+          if [ -z "$STR_LEAKS" ]; then AUDIT_STR="PASS (0 chuỗi/selector nhạy cảm)"; else AUDIT_STR="WARNING"; fi
+          if [ -z "$NM_LEAKS" ]; then AUDIT_NM="PASS (0 symbol KeyAuth/AGV export)"; else AUDIT_NM="WARNING"; fi
+
+          {
+            echo '### Build Hardened v5.3 Anti-AI + Dobby thanh cong'
+            echo "- Polymorphic Seed: \`$BUILD_SEED\`"
+            echo "- Anti-AI Strings & ObjC Audit: **$AUDIT_STR**"
+            echo "- Anti-AI Exported Symbols Audit: **$AUDIT_NM**"
+            echo '- Composite `__TEXT` SHA-256:'
+            echo '```text'
+            echo "$HASH"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload libKeyAuth.dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libKeyAuth-v5.3-anti-ai-arm64
+          path: ${{ env.WORK_ROOT }}/dylib/build/libKeyAuth.dylib
+          retention-days: 14
