@@ -59,6 +59,11 @@ jobs:
           if "#import <Foundation/Foundation.h>" not in s:
               s = s.replace("#pragma once\n", "#pragma once\n#ifdef __OBJC__\n#import <Foundation/Foundation.h>\n#endif\n", 1)
               p.write_text(s, encoding="utf-8")
+          mk = Path("'"$WORK_ROOT"'/dylib/Makefile")
+          ms = mk.read_text(encoding="utf-8")
+          if "-framework CoreGraphics" not in ms:
+              ms = ms.replace("-framework UIKit", "-framework UIKit -framework CoreGraphics", 1)
+              mk.write_text(ms, encoding="utf-8")
           '
           echo "WORK_ROOT=$WORK_ROOT" >> "$GITHUB_ENV"
 
